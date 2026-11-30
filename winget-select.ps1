@@ -9,7 +9,7 @@
     with any Windows display language.
 
 .NOTES
-    Version : 1.0.0
+    Version : 1.1.0
     Requires: Windows 10/11, winget (App Installer), Windows PowerShell 5.1 or 7+
     License : MIT
 #>
@@ -24,6 +24,13 @@ if (-not $isAdmin) {
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+
+# Make sure winget is available
+if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+    Write-Host 'winget was not found. Install App Installer from the Microsoft Store.' -ForegroundColor Red
+    Read-Host 'Press Enter to exit'
+    return
+}
 
 Write-Host 'Checking for upgrades...' -ForegroundColor Cyan
 $lines = winget upgrade --include-unknown --accept-source-agreements | Out-String -Stream
@@ -60,9 +67,11 @@ for ($i = $sepIndex + 1; $i -lt $lines.Count; $i++) {
     $line = $lines[$i]
     if ([string]::IsNullOrWhiteSpace($line)) { break }
     if ($line.Length -le $cols[3]) { break }   # footer line (count of upgrades)
+    $id = Get-Cell $line 1
+    if ([string]::IsNullOrWhiteSpace($id)) { continue }
     [void]$packages.Add([pscustomobject]@{
         Name      = Get-Cell $line 0
-        Id        = Get-Cell $line 1
+        Id        = $id
         Version   = Get-Cell $line 2
         Available = Get-Cell $line 3
     })
@@ -94,6 +103,7 @@ foreach ($h in 'Name', 'Id', 'Version', 'Available') {
     $c = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
     $c.HeaderText = $h
     $c.ReadOnly = $true
+    $c.SortMode = 'Automatic'
     [void]$grid.Columns.Add($c)
 }
 foreach ($p in $packages) {
@@ -105,6 +115,10 @@ $panel.Dock = 'Bottom'
 $panel.Height = 45
 $panel.FlowDirection = 'RightToLeft'
 
+$btnCancel = New-Object System.Windows.Forms.Button
+$btnCancel.Text = 'Cancel'
+$btnCancel.Width = 80
+$btnCancel.DialogResult = 'Cancel'
 $btnOk = New-Object System.Windows.Forms.Button
 $btnOk.Text = 'Upgrade selected'
 $btnOk.Width = 130
@@ -115,11 +129,12 @@ $btnNone.Add_Click({ foreach ($r in $grid.Rows) { $r.Cells[0].Value = $false } }
 $btnAll = New-Object System.Windows.Forms.Button
 $btnAll.Text = 'Select all'
 $btnAll.Add_Click({ foreach ($r in $grid.Rows) { $r.Cells[0].Value = $true } })
-$panel.Controls.AddRange(@($btnOk, $btnNone, $btnAll))
+$panel.Controls.AddRange(@($btnCancel, $btnOk, $btnNone, $btnAll))
 
 $form.Controls.Add($grid)
 $form.Controls.Add($panel)
 $form.AcceptButton = $btnOk
+$form.CancelButton = $btnCancel
 
 # Resize the window to fit the grid content once columns have been measured
 $form.Add_Shown({
@@ -130,7 +145,7 @@ $form.Add_Shown({
     foreach ($row in $grid.Rows) { $contentH += $row.Height }
 
     $wa = [System.Windows.Forms.Screen]::FromControl($form).WorkingArea
-    $w = [Math]::Max(450, $contentW + 25)                      # +25: vertical scrollbar margin
+    $w = [Math]::Max(520, $contentW + 25)                      # 520: room for the four buttons
     $h = [Math]::Max(150, $contentH + $panel.Height + 10)
     $w = [Math]::Min($w, $wa.Width - 40)
     $h = [Math]::Min($h, $wa.Height - 80)
@@ -140,18 +155,36 @@ $form.Add_Shown({
         ($wa.Top + [int](($wa.Height - $form.Height) / 2)))
 })
 
-if ($form.ShowDialog() -ne 'OK') { return }
+$dialogResult = $form.ShowDialog()
 $grid.EndEdit()
+if ($dialogResult -ne 'OK') { $form.Dispose(); return }
 
 $selected = foreach ($r in $grid.Rows) {
     if ($r.Cells[0].Value -eq $true) { [pscustomobject]@{ Name = $r.Cells[1].Value; Id = $r.Cells[2].Value } }
 }
+$form.Dispose()
 if (-not $selected) { Write-Host 'Nothing selected.' -ForegroundColor Yellow; return }
 
-# --- Silent upgrade, no confirmations ---
+# --- Silent upgrade, no confirmations (live output, per-package result) ---
+$succeeded = New-Object System.Collections.ArrayList
+$failed = New-Object System.Collections.ArrayList
 foreach ($pkg in $selected) {
     Write-Host "`nUpgrading $($pkg.Name) ($($pkg.Id))..." -ForegroundColor Cyan
     winget upgrade --id $pkg.Id --exact --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+    $code = $LASTEXITCODE
+    if ($code -eq 0) {
+        [void]$succeeded.Add($pkg)
+    } else {
+        [void]$failed.Add([pscustomobject]@{ Name = $pkg.Name; Id = $pkg.Id; ExitCode = $code })
+        Write-Host "Upgrade failed with exit code $code." -ForegroundColor Red
+    }
 }
-Write-Host "`nDone." -ForegroundColor Green
-Read-Host 'Press Enter to exit'
+
+Write-Host "`n$($succeeded.Count) upgrade(s) completed." -ForegroundColor Green
+if ($failed.Count -gt 0) {
+    Write-Host "$($failed.Count) upgrade(s) failed:" -ForegroundColor Red
+    foreach ($f in $failed) {
+        Write-Host "- $($f.Name) [$($f.Id), exit code $($f.ExitCode)]" -ForegroundColor Red
+    }
+}
+Read-Host "`nPress Enter to exit"
