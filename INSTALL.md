@@ -19,7 +19,7 @@ Choose one method.
 **Option A - Git**
 
 ```powershell
-git clone https://github.com/<your-user>/winget-select.git
+git clone https://github.com/amigatronic/winget-select.git
 cd winget-select
 ```
 
