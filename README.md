@@ -48,7 +48,7 @@ List every upgradable program, tick only the ones you want, and install them sil
 
 1. Download or clone this repository:
    ```powershell
-   git clone https://github.com/<your-user>/winget-select.git
+   git clone https://github.com/amigatronic/winget-select.git
    cd winget-select
    ```
 2. Double-click **`winget-select.bat`**.
